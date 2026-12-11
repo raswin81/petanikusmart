@@ -3565,16 +3565,30 @@
     }
     // ===== PREVIEW:END =====
 
+    function normalizeSupabaseOrigin(rawUrl) {
+      const clean = String(rawUrl || "").trim();
+      if (!clean) return "";
+      const dashMatch = clean.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+      if (dashMatch && dashMatch[1]) {
+        return "https://" + dashMatch[1] + ".supabase.co";
+      }
+      try {
+        return new URL(clean).origin;
+      } catch (e) {
+        return clean.replace(/\/rest\/v1.*$/i, "").replace(/\/+$/, "");
+      }
+    }
+
     function getSupabaseRpcEndpoint() {
-      const base = String(SUPABASE_URL || "").trim().replace(/\/+$/, "");
-      return base + "/rest/v1/rpc/tanipadi_rpc";
+      const origin = normalizeSupabaseOrigin(SUPABASE_URL);
+      return origin + "/rest/v1/rpc/tanipadi_rpc";
     }
 
     function isSupabaseConfigured() {
+      const origin = normalizeSupabaseOrigin(SUPABASE_URL);
       return (
-        SUPABASE_URL &&
-        SUPABASE_URL.startsWith("https://") &&
-        SUPABASE_URL.indexOf("TEMPEL_") === -1 &&
+        origin.startsWith("https://") &&
+        origin.indexOf("TEMPEL_") === -1 &&
         SUPABASE_ANON_KEY &&
         SUPABASE_ANON_KEY.indexOf("TEMPEL_") === -1 &&
         SUPABASE_ANON_KEY.trim().length > 20
@@ -3593,6 +3607,20 @@
         headers["Authorization"] = "Bearer " + key;
       }
       return headers;
+    }
+
+    function translateSupabaseError(rawMsg, statusCode) {
+      const msg = String(rawMsg || "");
+      if (msg.indexOf("Invalid path specified in request URL") !== -1) {
+        return "Format SUPABASE_URL salah (jangan sertakan /rest/v1 di belakang URL). Gunakan format: https://xxxx.supabase.co";
+      }
+      if (msg.indexOf("Could not find the function public.tanipadi_rpc") !== -1) {
+        return "Fungsi database tanipadi_rpc belum dibuat. Jalankan terlebih dahulu isi file supabase_schema.sql di SQL Editor Supabase.";
+      }
+      if (msg.indexOf("Invalid API key") !== -1 || msg.indexOf("No API key found") !== -1) {
+        return "SUPABASE_ANON_KEY tidak valid. Salin ulang key anon/public dari Project Settings > API di Supabase.";
+      }
+      return msg || ("Gagal menghubungi server Supabase (" + statusCode + ")");
     }
 
     async function apiRequest(action, payload = {}) {
@@ -3618,8 +3646,8 @@
 
         const result = await response.json().catch(() => null);
         if (!response.ok || !result) {
-          const errMsg = (result && (result.message || result.hint || result.details)) || ("Gagal menghubungi server Supabase (" + response.status + ")");
-          throw new Error(errMsg);
+          const rawErr = result && (result.message || result.hint || result.details);
+          throw new Error(translateSupabaseError(rawErr, response.status));
         }
 
         if (result.status === "unauthorized") {
@@ -3854,22 +3882,8 @@
     }
 
     function setupAutoLoginFromAutofill() {
-      const uEl = document.getElementById("loginUsername");
-      const pEl = document.getElementById("loginPassword");
-      if (!uEl || !pEl) return;
-
-      let triggered = false;
-      const trySubmit = () => {
-        if (triggered || appState.token || document.getElementById("loginView").hidden) return;
-        if (uEl.value.trim() && pEl.value.length >= 6) {
-          triggered = true;
-          handleLogin(null);
-        }
-      };
-
-      uEl.addEventListener("change", trySubmit);
-      pEl.addEventListener("change", trySubmit);
-      setTimeout(trySubmit, 550);
+      // Mencegah submit otomatis saat browser mengisi sandi dari situs lain;
+      // pengguna masuk secara sadar melalui tombol Masuk ke Aplikasi atau tombol Enter.
     }
 
     function handleLogout(silent = false) {
